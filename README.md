@@ -55,6 +55,24 @@ Bradley–Terry 用两个谱架的系数差经 Logistic 链接得到先修概率
 
 设备管理员审批后以当班维修位数 `capacity` 获取清单。各声部内部按模型优先级和排练临近程度排序，按声部轮流放出工单，避免单个声部占满席位。容量为五时，若各声部有货，前四席应覆盖四声部；零席仍回传待修和待复比编号。
 
+## 疑票正反组合与维修台接单
+
+排班时若怀疑最多六张比票把胜负记反，可在 `POST /api/runs` 的 `parameters.doubtful_observation_ids` 中给出这些比票的观测 `id`。系统对每张疑票保留原样或翻转，枚举全部 `2^k` 个组合，并对每个组合分别重拟 Bradley–Terry 模型。所有情景共用同一组按无序谱架对划分的留出对（同对的正反判断始终在同一侧），因此各情景在完全相同的留出对上复验。
+
+- 每个情景都给出自己的 `holdout_pair_log_loss`；只有**全部情景都满足原门槛 `≤ 0.66`** 时，运行结果 `handoff.eligible` 才为真，审核通过后维修台才能接新单。逐情景指标与最差值见运行详情的 `doubt` 块与 `handoff.doubt`。
+- 已接工单按原席位占位。新批次（例如晚到补票）重算时，在接单请求中带 `carry_from_run_id`，旧批次已确认的席位会以保留席迁入新运行，余席轮转时跳过这些席位。
+- 同一自由席只有在**每个拟合情景（各版）都把同一谱架排进该席**时才稳定，可接单；否则该席进入 `pending_seats`，待疑票核清、余席重算后再接。待复比（`review=true`）的谱架不能接单。
+- 补票与接单并发时，由 `(run_id, slot_index)`、`(run_id, stand_id)` 唯一约束、运行级行锁和全局确认序号 `sequence_no` 按确认先后裁决，输掉席位竞争的请求返回 `409 order_conflict`。
+
+接单与回读接口（均需登录，写接口限 analyst）：
+
+| 方法与路径 | 作用 |
+|---|---|
+| `POST /api/runs/{run_id}/repair-orders` | 体含 `stand_id`、`capacity`，可选 `carry_from_run_id`、`reservation_key`；成功返回席位 `slot_index` 与接单时快照的比票依据 `basis`（各情景概率、基线/最差留出损失、门槛、疑票清单、数据校验和见外层） |
+| `GET /api/runs/{run_id}/repair-orders?capacity=5` | 回读已确认工单、保留席、当前稳定自由席 `stable_free_seats` 与待核清的 `pending_seats` |
+
+`basis` 在接单瞬间写入并随工单持久化，因此回读得到的始终是接单那一刻的席位与比票依据，不受后续重算影响。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。
@@ -69,7 +87,7 @@ Bradley–Terry 用两个谱架的系数差经 Logistic 链接得到先修概率
 | `right_rehearsal_hours` | 0–336 |
 | `left_first` | 0–1 |
 
-调优字段为 `shrinkage`。可查阅 `backend/src/domain/algorithm.py` 中的拟合、指标和导出字段。`fixture.py` 固定模拟数据随机种子，作业保存输入哈希及算法参数。演示数据用于验证代码和交接流程，门槛为该模拟团队的验收设置。
+调优字段为 `shrinkage`，疑票字段为 `doubtful_observation_ids`（最多六个观测 `id`，触发 `2^k` 个正反组合的同留出对复验）。可查阅 `backend/src/domain/algorithm.py` 中的拟合、指标和导出字段，`backend/src/domain/doubt.py` 中的疑票情景枚举，以及 `backend/src/domain/seating.py` 中的保留席与跨情景席位稳定性。`fixture.py` 固定模拟数据随机种子，作业保存输入哈希及算法参数。演示数据用于验证代码和交接流程，门槛为该模拟团队的验收设置。
 
 ## 源码
 

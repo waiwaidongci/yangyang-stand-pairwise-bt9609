@@ -8,10 +8,11 @@ SUMMARY = "id, dataset_id, parameters, state, attempts, created_at, finished_at,
 
 def enqueue(conn, data, actor, key):
     params = Jsonb(data.parameters.model_dump())
+    doubtful = Jsonb(data.parameters.doubtful_observation_ids)
     created = conn.execute(
-        f"""INSERT INTO runs(id,dataset_id,parameters,created_by,request_key)
-        VALUES (%s,%s,%s,%s,%s) ON CONFLICT(created_by,request_key) DO NOTHING RETURNING {SUMMARY}""",
-        (uuid4(), data.dataset_id, params, actor, key),
+        f"""INSERT INTO runs(id,dataset_id,parameters,doubtful_observation_ids,created_by,request_key)
+        VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(created_by,request_key) DO NOTHING RETURNING {SUMMARY}""",
+        (uuid4(), data.dataset_id, params, doubtful, actor, key),
     ).fetchone()
     if created:
         return created, True

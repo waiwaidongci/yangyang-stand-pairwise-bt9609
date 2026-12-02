@@ -1,5 +1,9 @@
 """Input contract for 合唱团谱架成对修复排程."""
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated, List
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+DoubtfulId = Annotated[str, Field(min_length=1, max_length=48, pattern=r"^[A-Za-z0-9._-]+$")]
 
 
 SLUG = 'yangyang-stand-pairwise-bt'
@@ -28,6 +32,20 @@ class Observation(BaseModel):
 class Parameters(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
     shrinkage: float = Field(0.12, ge=0.03, le=0.5)
+    # At most six ballots may be suspected of being recorded with the result
+    # reversed. Every flip combination is re-validated on the shared holdout.
+    doubtful_observation_ids: List[DoubtfulId] = Field(
+        default_factory=list,
+        max_length=6,
+        examples=[["vote-007", "vote-023"]],
+    )
+
+    @field_validator("doubtful_observation_ids")
+    @classmethod
+    def _unique_doubtful_ids(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Doubtful observation ids must be unique.")
+        return value
 
 
 def normalize(rows):
